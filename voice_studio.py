@@ -603,11 +603,19 @@ def local_synthesize_speech(
         _safe_normal._safe_patched = True  # type: ignore[attr-defined]
         mx.random.normal = _safe_normal
 
+    with wave.open(ref_audio, "rb") as wf:
+        ref_duration = wf.getnframes() / float(wf.getframerate())
+
+    # Estimate generated speech length (~12 chars/sec, min 2.0s); F5-TTS expects total duration = ref + gen.
+    gen_seconds = max(2.0, len(clean_text) * 0.085)
+    total_duration = ref_duration + gen_seconds
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     generate(
         generation_text=clean_text,
         ref_audio_path=ref_audio,
-        ref_audio_text=ref_text or "",
+        ref_audio_text=ref_text or " ",
+        duration=total_duration,
         quantization_bits=8,
         output_path=str(output_path),
     )
