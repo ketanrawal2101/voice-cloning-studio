@@ -7,10 +7,17 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from google import genai
+
+
+HEYGEN_BASE = "https://api.heygen.com/v3"
 
 
 TTS_MODEL = "gemini-3.8-flash-tts"
@@ -267,6 +274,159 @@ def delete_voice(voice_id: str) -> None:
     client.voices.delete(name=voice_id)
 
 
+def get_heygen_headers() -> Dict[str, str]:
+    """Resolve HeyGen API key or HyperFrames credentials for HeyGen v3 REST calls."""
+    token = os.environ.get("HEYGEN_ACCESS_TOKEN", "").strip()
+    if token:
+        return {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "X-HeyGen-Client-Source": "media-use",
+        }
+    api_key = os.environ.get("HEYGEN_API_KEY", "").strip() or os.environ.get("HYPERFRAMES_API_KEY", "").strip()
+    if not api_key:
+        creds_path = Path.home() / ".hyperframes" / "credentials"
+        if creds_path.is_file():
+            try:
+                creds = json.loads(creds_path.read_text(encoding="utf-8"))
+                if creds.get("access_token"):
+                    return {
+                        "Authorization": f"Bearer {creds['access_token']}",
+                        "Content-Type": "application/json",
+                        "X-HeyGen-Client-Source": "media-use",
+                    }
+                api_key = creds.get("api_key", "")
+            except Exception:
+                pass
+    if not api_key:
+        raise RuntimeError(
+            "HEYGEN_API_KEY is not set (and no ~/.hyperframes/credentials found). "
+            "Export it first: export HEYGEN_API_KEY='your-heygen-key'"
+        )
+    return {
+        "X-Api-Key": api_key,
+        "Content-Type": "application/json",
+        "X-HeyGen-Client-Source": "media-use",
+    }
+
+
+def _heygen_json(path: str, method: str = "GET", body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Execute a HeyGen v3 REST request."""
+    base = os.environ.get("HEYGEN_API_BASE", "").strip().rstrip("/")
+    url = f"{base}/v3{path}" if base else f"{HEYGEN_BASE}{path}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=get_heygen_headers(), method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HeyGen HTTP {exc.code}: {err_body}") from exc
+
+
+def heygen_clone_voice_bytes(
+    audio_bytes: bytes,
+    display_name: str,
+    mime_type: Optional[str] = None,
+    timeout_s: int = 120,
+) -> Dict[str, Any]:
+    """Clone a voice via HeyGen v3 /voices/clone using a single audio sample (no consent clip required)."""
+    resolved_mime = (mime_type or "").split(";")[0].strip() or detect_audio_mime_type(audio_bytes)
+    if resolved_mime == "audio/mp3":
+        resolved_mime = "audio/mpeg"
+    if resolved_mime not in ("audio/wav", "audio/mpeg"):
+        raise ValueError(
+            f"HeyGen /voices/clone requires audio/wav or audio/mpeg (got {resolved_mime}). "
+            "Record in the Web Studio (auto-converts to WAV) or upload a .wav / .mp3 file."
+        )
+
+    b64 = base64.b64encode(audio_bytes).decode("ascii")
+    created = _heygen_json(
+        "/voices/clone",
+        method="POST",
+        body={
+            "voice_name": display_name,
+            "audio": {"type": "base64", "media_type": resolved_mime, "data": b64},
+        },
+    )
+    clone_id = (created.get("data") or {}).get("voice_clone_id")
+    if not clone_id:
+        raise RuntimeError(f"HeyGen /voices/clone returned unexpected payload: {created}")
+
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        status_resp = _heygen_json(f"/voices/{urllib.parse.quote(str(clone_id))}")
+        voice_data = status_resp.get("data") or {}
+        status = voice_data.get("status")
+        if status == "complete":
+            return {
+                "id": voice_data.get("voice_id") or clone_id,
+                "display_name": display_name,
+                "provider": "heygen",
+            }
+        if status == "failed":
+            raise RuntimeError(voice_data.get("failure_message") or "HeyGen voice clone failed")
+        time.sleep(2)
+
+    raise RuntimeError(f"HeyGen voice clone {clone_id} timed out after {timeout_s}s")
+
+
+def heygen_list_voices() -> List[Dict[str, Any]]:
+    """List private/cloned HeyGen voices."""
+    resp = _heygen_json("/voices?type=private&limit=100")
+    voices = resp.get("data") or []
+    return [
+        {
+            "id": v.get("voice_id", ""),
+            "display_name": v.get("name", ""),
+            "type": "heygen_private",
+        }
+        for v in voices
+    ]
+
+
+def heygen_synthesize_speech(
+    text: str,
+    voice_id: str,
+    output_path: Path,
+    speed: float = 1.0,
+    language: str = "en",
+) -> Dict[str, Any]:
+    """Generate speech via HeyGen v3 /voices/speech using a cloned or catalog HeyGen voice."""
+    clean_text = sanitize_tts_text(text)
+    if not clean_text:
+        raise ValueError("Input text is empty after sanitization.")
+
+    body: Dict[str, Any] = {
+        "text": clean_text,
+        "voice_id": voice_id,
+        "speed": speed,
+    }
+    if language and language != "en":
+        body["language"] = language
+
+    payload = _heygen_json("/voices/speech", method="POST", body=body)
+    inner = payload.get("data") or payload
+    audio_url = inner.get("audio_url")
+    if not audio_url:
+        raise RuntimeError(f"HeyGen /voices/speech returned no audio_url: {payload}")
+
+    with urllib.request.urlopen(audio_url, timeout=120) as resp:
+        audio_bytes = resp.read()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(audio_bytes)
+
+    return {
+        "output_path": str(output_path),
+        "bytes": len(audio_bytes),
+        "mime_type": "audio/mpeg",
+        "provider": "heygen",
+        "voice": voice_id,
+        "word_timestamps": inner.get("word_timestamps"),
+    }
+
+
 def generate_music(
     prompt: str,
     output_path: Path,
@@ -335,6 +495,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_music.add_argument("--out", type=Path, default=Path("track.mp3"), help="Output audio path")
     p_music.add_argument("--wav", action="store_true", help="Output uncompressed WAV instead of MP3")
 
+    p_hg_clone = sub.add_parser("heygen-clone", help="Clone a voice via HeyGen (single audio, no consent clip)")
+    p_hg_clone.add_argument("--source", required=True, type=Path, help="Reference speech WAV/MP3")
+    p_hg_clone.add_argument("--name", required=True, help="Display name for the cloned voice")
+
+    p_hg_speak = sub.add_parser("heygen-speak", help="Generate speech using a HeyGen voice")
+    p_hg_speak.add_argument("--voice", required=True, help="HeyGen voice_id")
+    p_hg_speak.add_argument("--text", required=True, help="Text to speak")
+    p_hg_speak.add_argument("--speed", type=float, default=1.0, help="Speaking speed (default 1.0)")
+    p_hg_speak.add_argument("--lang", default="en", help="Language code (default en)")
+    p_hg_speak.add_argument("--out", type=Path, default=Path("heygen_output.mp3"), help="Output MP3 path")
+
+    sub.add_parser("heygen-list", help="List private/cloned HeyGen voices")
+
     return parser
 
 
@@ -361,6 +534,23 @@ def main() -> int:
             res = {"deleted": args.voice_id}
         elif args.command == "music":
             res = generate_music(args.prompt, args.out, wav=args.wav)
+        elif args.command == "heygen-clone":
+            audio_bytes = args.source.read_bytes()
+            res = heygen_clone_voice_bytes(
+                audio_bytes=audio_bytes,
+                display_name=args.name,
+                mime_type=detect_audio_mime_type(audio_bytes, args.source.name),
+            )
+        elif args.command == "heygen-speak":
+            res = heygen_synthesize_speech(
+                text=args.text,
+                voice_id=args.voice,
+                output_path=args.out,
+                speed=args.speed,
+                language=args.lang,
+            )
+        elif args.command == "heygen-list":
+            res = heygen_list_voices()
         else:
             parser.print_help()
             return 2

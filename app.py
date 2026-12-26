@@ -47,20 +47,34 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/api/health":
+            gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+            gemini_ok = bool(gemini_key) and gemini_key != "your-paid-tier-api-key"
+            heygen_ok = False
+            try:
+                voice_studio.get_heygen_headers()
+                heygen_ok = True
+            except Exception:
+                heygen_ok = False
             self._send_json(
                 200,
                 {
                     "ok": True,
-                    "api_key_configured": bool(os.environ.get("GEMINI_API_KEY")),
+                    "api_key_configured": gemini_ok,
+                    "heygen_configured": heygen_ok,
                     "presets": voice_studio.NATURAL_STYLE_PRESETS,
                 },
             )
             return
 
-        if self.path == "/api/voices":
+        if self.path.startswith("/api/voices"):
             try:
-                voices = voice_studio.list_voices(custom_only=True)
-                self._send_json(200, {"voices": voices})
+                provider = "heygen" if "provider=heygen" in self.path else "gemini"
+                voices = (
+                    voice_studio.heygen_list_voices()
+                    if provider == "heygen"
+                    else voice_studio.list_voices(custom_only=True)
+                )
+                self._send_json(200, {"voices": voices, "provider": provider})
             except Exception as exc:
                 self._send_json(500, {"error": str(exc)})
             return
@@ -92,11 +106,25 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/clone":
             try:
+                provider = (body.get("provider") or "gemini").strip().lower()
                 display_name = (body.get("display_name") or "").strip() or "Cloned Voice"
                 source_b64 = body.get("source_audio_b64", "")
+                if not source_b64:
+                    self._send_json(400, {"error": "source_audio_b64 is required."})
+                    return
+
+                if provider == "heygen":
+                    res = voice_studio.heygen_clone_voice_bytes(
+                        audio_bytes=base64.b64decode(source_b64),
+                        display_name=display_name,
+                        mime_type=body.get("source_mime_type"),
+                    )
+                    self._send_json(200, res)
+                    return
+
                 consent_b64 = body.get("consent_audio_b64", "")
-                if not source_b64 or not consent_b64:
-                    self._send_json(400, {"error": "Both source_audio_b64 and consent_audio_b64 are required."})
+                if not consent_b64:
+                    self._send_json(400, {"error": "Both source_audio_b64 and consent_audio_b64 are required for Gemini."})
                     return
 
                 res = voice_studio.clone_voice_bytes(
@@ -115,6 +143,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/speak":
             try:
+                provider = (body.get("provider") or "gemini").strip().lower()
                 voice = (body.get("voice") or "").strip()
                 text = (body.get("text") or "").strip()
                 style = (body.get("style") or "conversational").strip()
@@ -124,16 +153,27 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "Both voice and text are required."})
                     return
 
-                out_name = f"speech_{uuid.uuid4().hex[:10]}.wav"
-                out_path = OUTPUT_DIR / out_name
-                res = voice_studio.synthesize_speech(
-                    text=text,
-                    voice=voice,
-                    output_path=out_path,
-                    style=style,
-                    fast=fast,
-                    verify=verify,
-                )
+                if provider == "heygen":
+                    out_name = f"heygen_{uuid.uuid4().hex[:10]}.mp3"
+                    out_path = OUTPUT_DIR / out_name
+                    res = voice_studio.heygen_synthesize_speech(
+                        text=text,
+                        voice_id=voice,
+                        output_path=out_path,
+                        speed=float(body.get("speed") or 1.0),
+                        language=(body.get("language") or "en").strip(),
+                    )
+                else:
+                    out_name = f"speech_{uuid.uuid4().hex[:10]}.wav"
+                    out_path = OUTPUT_DIR / out_name
+                    res = voice_studio.synthesize_speech(
+                        text=text,
+                        voice=voice,
+                        output_path=out_path,
+                        style=style,
+                        fast=fast,
+                        verify=verify,
+                    )
                 res["audio_url"] = f"/outputs/{out_name}"
                 self._send_json(200, res)
             except Exception as exc:

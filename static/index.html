@@ -37,6 +37,7 @@
       margin-bottom: 24px;
     }
     h1 { margin: 0; font-size: 1.5rem; }
+    .badges { display: flex; gap: 8px; flex-wrap: wrap; }
     .badge {
       font-size: 0.8rem;
       padding: 4px 10px;
@@ -119,23 +120,32 @@
     <header>
       <div>
         <h1>Voice Cloning &amp; Lyria 4 Studio</h1>
-        <div class="hint" style="margin:0;">Gemini 3.8 Flash TTS Voice Replication + Lyria 4 Music</div>
+        <div class="hint" style="margin:0;">HeyGen Voice Cloning + Gemini 3.8 Flash TTS + Lyria 4 Music</div>
       </div>
-      <span id="apiStatus" class="badge">Checking API key...</span>
+      <div class="badges">
+        <span id="heygenStatus" class="badge">Checking HeyGen...</span>
+        <span id="apiStatus" class="badge">Checking Gemini...</span>
+      </div>
     </header>
 
     <div class="grid">
       <!-- 1. Clone Voice -->
       <section class="card">
         <h2>1. Clone a Voice</h2>
-        <p class="hint">Record or upload clean, dry speech (15–30s) plus a separate consent clip.</p>
-        <div class="tip-box">
-          <strong>Accuracy tips:</strong> Use a quiet room, close mic, steady natural tone, and no background music.
-          In the consent clip, have the speaker say: <em>"I consent to my voice being replicated for audio generation."</em>
+        <p class="hint">HeyGen clones from a single clean recording (no consent clip needed). Gemini requires a separate consent clip.</p>
+
+        <label for="providerSelect">Voice Cloning Engine</label>
+        <select id="providerSelect">
+          <option value="heygen">HeyGen (Single Audio — No Consent Clip Needed)</option>
+          <option value="gemini">Gemini 3.8 Flash TTS (Requires Consent Clip)</option>
+        </select>
+
+        <div id="tipBox" class="tip-box" style="margin-top:12px;">
+          <strong>HeyGen tips:</strong> Upload or record 15–30s of clean, dry speech in a quiet room (auto-encoded to WAV).
         </div>
 
         <label for="voiceName">Voice Name</label>
-        <input id="voiceName" type="text" placeholder="e.g. Ketan Natural" />
+        <input id="voiceName" type="text" placeholder="e.g. Devanshi Rawal" />
 
         <label>Reference Speech (Source Audio)</label>
         <div class="row">
@@ -144,12 +154,14 @@
         </div>
         <div id="sourceInfo" class="status"></div>
 
-        <label>Speaker Consent Audio</label>
-        <div class="row">
-          <input id="consentFile" type="file" accept="audio/*" />
-          <button id="recConsentBtn" class="secondary" type="button">Record Consent</button>
+        <div id="consentBlock" style="display:none;">
+          <label>Speaker Consent Audio (Required for Gemini)</label>
+          <div class="row">
+            <input id="consentFile" type="file" accept="audio/*" />
+            <button id="recConsentBtn" class="secondary" type="button">Record Consent</button>
+          </div>
+          <div id="consentInfo" class="status"></div>
         </div>
-        <div id="consentInfo" class="status"></div>
 
         <div class="row" style="margin-top:16px;">
           <button id="cloneBtn" type="button">Clone Voice</button>
@@ -160,36 +172,38 @@
       <!-- 2. Speak Naturally -->
       <section class="card">
         <h2>2. Natural Human Speech</h2>
-        <p class="hint">Use your cloned <code>voice_...</code> ID or a prebuilt studio voice.</p>
+        <p class="hint">Use your cloned Voice ID with HeyGen or Gemini 3.8 Flash TTS.</p>
 
         <div class="row" style="justify-content:space-between;">
           <label for="voiceSelect" style="margin:0;">Voice</label>
           <button id="refreshVoicesBtn" class="secondary" type="button" style="padding:4px 10px;font-size:0.8rem;">Refresh Cloned Voices</button>
         </div>
         <select id="voiceSelect" style="margin-top:6px;">
-          <option value="Kore">Prebuilt: Kore (Firm, natural)</option>
-          <option value="Sulafat">Prebuilt: Sulafat (Warm)</option>
-          <option value="Algenib">Prebuilt: Algenib (Gravelly)</option>
-          <option value="Puck">Prebuilt: Puck (Upbeat)</option>
-          <option value="Gacrux">Prebuilt: Gacrux (Mature)</option>
+          <option value="Kore">Gemini Prebuilt: Kore (Firm, natural)</option>
+          <option value="Sulafat">Gemini Prebuilt: Sulafat (Warm)</option>
+          <option value="Algenib">Gemini Prebuilt: Algenib (Gravelly)</option>
+          <option value="Puck">Gemini Prebuilt: Puck (Upbeat)</option>
+          <option value="Gacrux">Gemini Prebuilt: Gacrux (Mature)</option>
         </select>
 
-        <label for="customVoiceId">Or paste custom Voice ID (<code>voice_...</code>)</label>
-        <input id="customVoiceId" type="text" placeholder="voice_..." />
+        <label for="customVoiceId">Or paste custom Voice ID</label>
+        <input id="customVoiceId" type="text" placeholder="Paste cloned voice ID..." />
 
-        <label for="styleSelect">Delivery Style (Natural Emotion &amp; Pacing)</label>
-        <select id="styleSelect">
-          <option value="conversational">Conversational (Warm, relaxed, friendly)</option>
-          <option value="storyteller">Storyteller (Expressive, engaging cadence)</option>
-          <option value="calm">Calm (Measured, soothing, steady)</option>
-          <option value="excited">Excited (Upbeat, enthusiastic, smiling)</option>
-          <option value="serious">Serious (Grounded, sincere, deliberate)</option>
-          <option value="whisper">Whisper (Soft, intimate, close-mic)</option>
-        </select>
+        <div id="geminiControls" style="display:none;">
+          <label for="styleSelect">Delivery Style (Gemini Natural Emotion &amp; Pacing)</label>
+          <select id="styleSelect">
+            <option value="conversational">Conversational (Warm, relaxed, friendly)</option>
+            <option value="storyteller">Storyteller (Expressive, engaging cadence)</option>
+            <option value="calm">Calm (Measured, soothing, steady)</option>
+            <option value="excited">Excited (Upbeat, enthusiastic, smiling)</option>
+            <option value="serious">Serious (Grounded, sincere, deliberate)</option>
+            <option value="whisper">Whisper (Soft, intimate, close-mic)</option>
+          </select>
+        </div>
 
-        <label for="speakText">Script (Verbatim — click chips to insert natural human cues)</label>
-        <textarea id="speakText" placeholder="Hey there, <short pause> I just wanted to check in and see how your day is going. <chuckle> Honestly, it's been a pretty wild week."></textarea>
-        <div class="chips">
+        <label for="speakText">Script (Verbatim — click chips for natural Gemini vocal cues)</label>
+        <textarea id="speakText" placeholder="Hey there, I just wanted to check in and see how your day is going."></textarea>
+        <div id="cueChips" class="chips" style="display:none;">
           <span class="chip" data-tag="<short pause>">+ short pause</span>
           <span class="chip" data-tag="<long pause>">+ long pause</span>
           <span class="chip" data-tag="<breath>">+ breath</span>
@@ -198,7 +212,7 @@
           <span class="chip" data-tag="<sigh>">+ sigh</span>
         </div>
 
-        <div class="row" style="margin-top:12px;">
+        <div id="verifyRow" class="row" style="margin-top:12px;display:none;">
           <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
             <input id="verifyCheck" type="checkbox" checked />
             Verify transcript accuracy (<code>gemini-transcribe-1</code>)
@@ -230,30 +244,95 @@
   <script>
     const state = { sourceB64: "", sourceMime: "", consentB64: "", consentMime: "" };
 
+    function getProvider() {
+      return document.getElementById("providerSelect").value;
+    }
+
+    function syncProviderUI() {
+      const isGemini = getProvider() === "gemini";
+      document.getElementById("consentBlock").style.display = isGemini ? "block" : "none";
+      document.getElementById("geminiControls").style.display = isGemini ? "block" : "none";
+      document.getElementById("cueChips").style.display = isGemini ? "flex" : "none";
+      document.getElementById("verifyRow").style.display = isGemini ? "flex" : "none";
+      document.getElementById("tipBox").innerHTML = isGemini
+        ? '<strong>Gemini tips:</strong> Clean, dry speech (15–30s) + separate consent clip saying: <em>"I consent to my voice being replicated for audio generation."</em>'
+        : '<strong>HeyGen tips:</strong> Upload or record 15–30s of clean, dry speech in a quiet room (auto-encoded to WAV). No consent clip required.';
+    }
+
+    document.getElementById("providerSelect").addEventListener("change", () => {
+      syncProviderUI();
+      refreshVoices();
+    });
+
     async function checkHealth() {
-      const el = document.getElementById("apiStatus");
+      const gemEl = document.getElementById("apiStatus");
+      const hgEl = document.getElementById("heygenStatus");
       try {
         const res = await fetch("/api/health").then(r => r.json());
         if (res.api_key_configured) {
-          el.textContent = "GEMINI_API_KEY Ready";
-          el.className = "badge ok";
+          gemEl.textContent = "GEMINI_API_KEY Ready";
+          gemEl.className = "badge ok";
         } else {
-          el.textContent = "GEMINI_API_KEY Missing";
-          el.className = "badge warn";
+          gemEl.textContent = "GEMINI_API_KEY Missing/Placeholder";
+          gemEl.className = "badge warn";
+        }
+        if (res.heygen_configured) {
+          hgEl.textContent = "HEYGEN_API_KEY Ready";
+          hgEl.className = "badge ok";
+        } else {
+          hgEl.textContent = "HEYGEN_API_KEY Missing";
+          hgEl.className = "badge warn";
         }
       } catch {
-        el.textContent = "Server Offline";
-        el.className = "badge warn";
+        gemEl.textContent = "Server Offline";
+        gemEl.className = "badge warn";
       }
     }
 
-    function fileToBase64(file) {
+    function fileToBase64(blob) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result.split(",")[1]);
         reader.onerror = reject;
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(blob);
       });
+    }
+
+    async function blobToWavBlob(blob) {
+      const arrayBuf = await blob.arrayBuffer();
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const audioBuf = await ctx.decodeAudioData(arrayBuf);
+      const numChannels = 1;
+      const sampleRate = audioBuf.sampleRate;
+      const samples = audioBuf.getChannelData(0);
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buffer);
+
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numChannels, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * numChannels * 2, true);
+      view.setUint16(32, numChannels * 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, samples.length * 2, true);
+
+      let offset = 44;
+      for (let i = 0; i < samples.length; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+        offset += 2;
+      }
+      await ctx.close();
+      return new Blob([buffer], { type: "audio/wav" });
     }
 
     document.getElementById("sourceFile").addEventListener("change", async (e) => {
@@ -292,11 +371,11 @@
           recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
           recorder.onstop = async () => {
             stream.getTracks().forEach(t => t.stop());
-            const mime = (recorder.mimeType || "audio/webm").split(";")[0];
-            const blob = new Blob(chunks, { type: mime });
-            state[targetKey] = await fileToBase64(blob);
-            state[mimeKey] = mime;
-            info.textContent = `Recorded ${Math.round(blob.size / 1024)} KB (${mime})`;
+            const rawBlob = new Blob(chunks, { type: (recorder.mimeType || "audio/webm").split(";")[0] });
+            const wavBlob = await blobToWavBlob(rawBlob);
+            state[targetKey] = await fileToBase64(wavBlob);
+            state[mimeKey] = "audio/wav";
+            info.textContent = `Recorded ${Math.round(wavBlob.size / 1024)} KB (audio/wav)`;
           };
           recorder.start();
           btn.textContent = "Stop Recording";
@@ -323,14 +402,15 @@
 
     async function refreshVoices() {
       const sel = document.getElementById("voiceSelect");
+      const provider = getProvider();
       try {
-        const res = await fetch("/api/voices").then(r => r.json());
+        const res = await fetch(`/api/voices?provider=${provider}`).then(r => r.json());
         if (res.voices && res.voices.length) {
           res.voices.forEach(v => {
             if (![...sel.options].some(o => o.value === v.id)) {
               const opt = document.createElement("option");
               opt.value = v.id;
-              opt.textContent = `Cloned: ${v.display_name || v.id}`;
+              opt.textContent = `${provider.toUpperCase()} Cloned: ${v.display_name || v.id}`;
               sel.prepend(opt);
             }
           });
@@ -348,6 +428,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            provider: getProvider(),
             display_name: document.getElementById("voiceName").value,
             source_audio_b64: state.sourceB64,
             source_mime_type: state.sourceMime,
@@ -379,6 +460,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            provider: getProvider(),
             voice,
             text: document.getElementById("speakText").value,
             style: document.getElementById("styleSelect").value,
@@ -419,6 +501,7 @@
       }
     });
 
+    syncProviderUI();
     checkHealth();
   </script>
 </body>
