@@ -360,20 +360,29 @@
       return new Blob([buffer], { type: "audio/wav" });
     }
 
-    document.getElementById("sourceFile").addEventListener("change", async (e) => {
+    async function handleFileSelect(file, targetKey, mimeKey, infoId) {
+      const info = document.getElementById(infoId);
+      info.textContent = `Converting ${file.name} to WAV...`;
+      try {
+        const wavBlob = await blobToWavBlob(file);
+        state[targetKey] = await fileToBase64(wavBlob);
+        state[mimeKey] = "audio/wav";
+        info.textContent = `Loaded & converted: ${file.name} -> ${Math.round(wavBlob.size / 1024)} KB (audio/wav)`;
+      } catch (err) {
+        state[targetKey] = await fileToBase64(file);
+        state[mimeKey] = file.type || "";
+        info.textContent = `Loaded raw: ${file.name} (${Math.round(file.size / 1024)} KB) — WAV conversion failed: ${err.message}`;
+      }
+    }
+
+    document.getElementById("sourceFile").addEventListener("change", (e) => {
       const f = e.target.files[0];
-      if (!f) return;
-      state.sourceB64 = await fileToBase64(f);
-      state.sourceMime = f.type || "";
-      document.getElementById("sourceInfo").textContent = `Loaded: ${f.name} (${Math.round(f.size / 1024)} KB)`;
+      if (f) handleFileSelect(f, "sourceB64", "sourceMime", "sourceInfo");
     });
 
-    document.getElementById("consentFile").addEventListener("change", async (e) => {
+    document.getElementById("consentFile").addEventListener("change", (e) => {
       const f = e.target.files[0];
-      if (!f) return;
-      state.consentB64 = await fileToBase64(f);
-      state.consentMime = f.type || "";
-      document.getElementById("consentInfo").textContent = `Loaded: ${f.name} (${Math.round(f.size / 1024)} KB)`;
+      if (f) handleFileSelect(f, "consentB64", "consentMime", "consentInfo");
     });
 
     function setupRecorder(btnId, infoId, targetKey, mimeKey, idleLabel) {
