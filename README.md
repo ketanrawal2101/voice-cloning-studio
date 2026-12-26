@@ -1,9 +1,16 @@
 # Voice Cloning & Lyria 4 Studio
 
 A Python CLI and local web studio supporting:
-- **HeyGen Voice Cloning & TTS** (`/v3/voices/clone` + `/v3/voices/speech`) — **single reference audio, no separate consent clip required**
+- **Local Open-Source Voice Cloning (`f5-tts-mlx`)** — **100% free, runs locally on Apple Silicon, no API key or consent clip required**
+- **HeyGen Voice Cloning & TTS** (`/v3/voices/clone` + `/v3/voices/speech`) — **single reference audio, no separate consent clip required** (needs `HEYGEN_API_KEY`)
 - **Gemini 3.8 Flash TTS Voice Replication** (`gemini-3.8-flash-tts`) — source + consent audio, expressive `speech_metadata` delivery styles, inline vocal cues (`<short pause>`, `<breath>`, `<chuckle>`), and transcript verification (`gemini-transcribe-1`)
 - **Lyria 4 Music Generation** (`lyria-4`) — 48 kHz stereo MP3/WAV tracks
+
+## Where to Get API Keys (Optional)
+
+- **Local Open-Source (`f5-tts-mlx`)**: **No API key needed.** Install with `pip install f5-tts-mlx`.
+- **Gemini API Key**: Create one at [Google AI Studio](https://aistudio.google.com/apikey) (free tier works for standard Gemini text/chat; **Paid tier** is required for `gemini-3.8-flash-tts` Voice Replication and `lyria-4`).
+- **HeyGen API Key**: Available in HeyGen Account Settings → API (paid credits).
 
 ## Prerequisites
 

@@ -59,6 +59,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "ok": True,
+                    "local_configured": voice_studio.local_engine_available(),
                     "api_key_configured": gemini_ok,
                     "heygen_configured": heygen_ok,
                     "presets": voice_studio.NATURAL_STYLE_PRESETS,
@@ -68,12 +69,15 @@ class StudioHandler(BaseHTTPRequestHandler):
 
         if self.path.startswith("/api/voices"):
             try:
-                provider = "heygen" if "provider=heygen" in self.path else "gemini"
-                voices = (
-                    voice_studio.heygen_list_voices()
-                    if provider == "heygen"
-                    else voice_studio.list_voices(custom_only=True)
-                )
+                if "provider=heygen" in self.path:
+                    provider = "heygen"
+                    voices = voice_studio.heygen_list_voices()
+                elif "provider=local" in self.path:
+                    provider = "local"
+                    voices = voice_studio.local_list_voices()
+                else:
+                    provider = "gemini"
+                    voices = voice_studio.list_voices(custom_only=True)
                 self._send_json(200, {"voices": voices, "provider": provider})
             except Exception as exc:
                 self._send_json(500, {"error": str(exc)})
@@ -113,7 +117,24 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "source_audio_b64 is required."})
                     return
 
-                if provider == "heygen":
+                if provider == "local":
+                    res = voice_studio.local_save_voice_bytes(
+                        audio_bytes=base64.b64decode(source_b64),
+                        display_name=display_name,
+                        ref_text=(body.get("ref_text") or "").strip(),
+                    )
+                    self._send_json(200, res)
+                    return
+
+                if provider == "local":
+                    out_name = f"local_{uuid.uuid4().hex[:10]}.wav"
+                    out_path = OUTPUT_DIR / out_name
+                    res = voice_studio.local_synthesize_speech(
+                        text=text,
+                        voice_id=voice,
+                        output_path=out_path,
+                    )
+                elif provider == "heygen":
                     res = voice_studio.heygen_clone_voice_bytes(
                         audio_bytes=base64.b64decode(source_b64),
                         display_name=display_name,
@@ -153,7 +174,24 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "Both voice and text are required."})
                     return
 
-                if provider == "heygen":
+                if provider == "local":
+                    res = voice_studio.local_save_voice_bytes(
+                        audio_bytes=base64.b64decode(source_b64),
+                        display_name=display_name,
+                        ref_text=(body.get("ref_text") or "").strip(),
+                    )
+                    self._send_json(200, res)
+                    return
+
+                if provider == "local":
+                    out_name = f"local_{uuid.uuid4().hex[:10]}.wav"
+                    out_path = OUTPUT_DIR / out_name
+                    res = voice_studio.local_synthesize_speech(
+                        text=text,
+                        voice_id=voice,
+                        output_path=out_path,
+                    )
+                elif provider == "heygen":
                     out_name = f"heygen_{uuid.uuid4().hex[:10]}.mp3"
                     out_path = OUTPUT_DIR / out_name
                     res = voice_studio.heygen_synthesize_speech(

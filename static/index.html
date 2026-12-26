@@ -123,6 +123,7 @@
         <div class="hint" style="margin:0;">HeyGen Voice Cloning + Gemini 3.8 Flash TTS + Lyria 4 Music</div>
       </div>
       <div class="badges">
+        <span id="localStatus" class="badge">Checking Local MLX...</span>
         <span id="heygenStatus" class="badge">Checking HeyGen...</span>
         <span id="apiStatus" class="badge">Checking Gemini...</span>
       </div>
@@ -136,8 +137,9 @@
 
         <label for="providerSelect">Voice Cloning Engine</label>
         <select id="providerSelect">
-          <option value="heygen">HeyGen (Single Audio — No Consent Clip Needed)</option>
-          <option value="gemini">Gemini 3.8 Flash TTS (Requires Consent Clip)</option>
+          <option value="local">Local Open-Source (f5-tts-mlx — Free, No API Key)</option>
+          <option value="heygen">HeyGen (Single Audio — Requires HEYGEN_API_KEY)</option>
+          <option value="gemini">Gemini 3.8 Flash TTS (Consent Clip — Requires GEMINI_API_KEY)</option>
         </select>
 
         <div id="tipBox" class="tip-box" style="margin-top:12px;">
@@ -153,6 +155,11 @@
           <button id="recSourceBtn" class="secondary" type="button">Record Source</button>
         </div>
         <div id="sourceInfo" class="status"></div>
+
+        <div id="refTextBlock">
+          <label for="refText">Reference Transcript (Optional — improves Local accuracy)</label>
+          <input id="refText" type="text" placeholder="Exact words spoken in the reference recording..." />
+        </div>
 
         <div id="consentBlock" style="display:none;">
           <label>Speaker Consent Audio (Required for Gemini)</label>
@@ -249,14 +256,24 @@
     }
 
     function syncProviderUI() {
-      const isGemini = getProvider() === "gemini";
+      const provider = getProvider();
+      const isGemini = provider === "gemini";
+      const isLocal = provider === "local";
+      document.getElementById("refTextBlock").style.display = isLocal ? "block" : "none";
       document.getElementById("consentBlock").style.display = isGemini ? "block" : "none";
       document.getElementById("geminiControls").style.display = isGemini ? "block" : "none";
       document.getElementById("cueChips").style.display = isGemini ? "flex" : "none";
       document.getElementById("verifyRow").style.display = isGemini ? "flex" : "none";
-      document.getElementById("tipBox").innerHTML = isGemini
-        ? '<strong>Gemini tips:</strong> Clean, dry speech (15–30s) + separate consent clip saying: <em>"I consent to my voice being replicated for audio generation."</em>'
-        : '<strong>HeyGen tips:</strong> Upload or record 15–30s of clean, dry speech in a quiet room (auto-encoded to WAV). No consent clip required.';
+      if (isLocal) {
+        document.getElementById("tipBox").innerHTML =
+          '<strong>Local Open-Source tips (No API Key):</strong> Record 6–15s of clean speech in a quiet room. Add the exact spoken words below for best accuracy. Requires <code>pip install f5-tts-mlx</code>.';
+      } else if (isGemini) {
+        document.getElementById("tipBox").innerHTML =
+          '<strong>Gemini tips:</strong> Clean, dry speech (15–30s) + separate consent clip saying: <em>"I consent to my voice being replicated for audio generation."</em>';
+      } else {
+        document.getElementById("tipBox").innerHTML =
+          '<strong>HeyGen tips:</strong> Upload or record 15–30s of clean, dry speech in a quiet room (auto-encoded to WAV). No consent clip required.';
+      }
     }
 
     document.getElementById("providerSelect").addEventListener("change", () => {
@@ -265,10 +282,18 @@
     });
 
     async function checkHealth() {
+      const locEl = document.getElementById("localStatus");
       const gemEl = document.getElementById("apiStatus");
       const hgEl = document.getElementById("heygenStatus");
       try {
         const res = await fetch("/api/health").then(r => r.json());
+        if (res.local_configured) {
+          locEl.textContent = "Local MLX Ready (No Key)";
+          locEl.className = "badge ok";
+        } else {
+          locEl.textContent = "Local: pip install f5-tts-mlx";
+          locEl.className = "badge warn";
+        }
         if (res.api_key_configured) {
           gemEl.textContent = "GEMINI_API_KEY Ready";
           gemEl.className = "badge ok";
@@ -430,6 +455,7 @@
           body: JSON.stringify({
             provider: getProvider(),
             display_name: document.getElementById("voiceName").value,
+            ref_text: document.getElementById("refText").value,
             source_audio_b64: state.sourceB64,
             source_mime_type: state.sourceMime,
             consent_audio_b64: state.consentB64,

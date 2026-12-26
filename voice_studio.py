@@ -3,14 +3,18 @@
 
 import argparse
 import base64
+import importlib.util
+import io
 import json
 import os
 import re
+import struct
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +22,7 @@ from google import genai
 
 
 HEYGEN_BASE = "https://api.heygen.com/v3"
+LOCAL_VOICES_DIR = Path(__file__).resolve().parent / "local_voices"
 
 
 TTS_MODEL = "gemini-3.8-flash-tts"
@@ -427,6 +432,171 @@ def heygen_synthesize_speech(
     }
 
 
+def local_engine_available() -> bool:
+    """Return True if f5_tts_mlx is installed in the active Python environment."""
+    return importlib.util.find_spec("f5_tts_mlx") is not None
+
+
+def _resample_wav_24k_mono(wav_bytes: bytes) -> bytes:
+    """Convert an uncompressed 16-bit PCM WAV to 24 kHz mono WAV using pure Python stdlib."""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        n_channels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        src_rate = wf.getframerate()
+        n_frames = wf.getnframes()
+        raw = wf.readframes(n_frames)
+
+    if sampwidth != 2:
+        raise ValueError("Please provide a 16-bit PCM WAV file (or record directly in the browser).")
+
+    total_samples = len(raw) // 2
+    samples = struct.unpack(f"<{total_samples}h", raw)
+
+    # Downmix to mono if needed
+    if n_channels > 1:
+        mono = [
+            sum(samples[i : i + n_channels]) // n_channels
+            for i in range(0, len(samples), n_channels)
+        ]
+    else:
+        mono = list(samples)
+
+    target_rate = 24000
+    if src_rate != target_rate and len(mono) > 1:
+        ratio = src_rate / target_rate
+        out_len = int(len(mono) / ratio)
+        resampled = []
+        for idx in range(out_len):
+            pos = idx * ratio
+            i0 = int(pos)
+            i1 = min(i0 + 1, len(mono) - 1)
+            frac = pos - i0
+            val = int(mono[i0] * (1.0 - frac) + mono[i1] * frac)
+            resampled.append(max(-32768, min(32767, val)))
+    else:
+        resampled = mono
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as out_wf:
+        out_wf.setnchannels(1)
+        out_wf.setsampwidth(2)
+        out_wf.setframerate(target_rate)
+        out_wf.writeframes(struct.pack(f"<{len(resampled)}h", *resampled))
+    return buf.getvalue()
+
+
+def local_save_voice_bytes(
+    audio_bytes: bytes,
+    display_name: str,
+    ref_text: str = "",
+) -> Dict[str, Any]:
+    """Save a local zero-shot voice profile (24 kHz mono WAV + optional transcript) with no API key."""
+    if audio_bytes[:4] != b"RIFF" or audio_bytes[8:12] != b"WAVE":
+        raise ValueError("Local engine requires a 16-bit PCM WAV file (record in browser or upload .wav).")
+
+    wav_24k = _resample_wav_24k_mono(audio_bytes)
+    LOCAL_VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", display_name.strip()).strip("_").lower() or "voice"
+    voice_id = f"local_{slug}_{int(time.time())}"
+    wav_path = LOCAL_VOICES_DIR / f"{voice_id}.wav"
+    meta_path = LOCAL_VOICES_DIR / f"{voice_id}.json"
+
+    wav_path.write_bytes(wav_24k)
+    meta_path.write_text(
+        json.dumps(
+            {
+                "id": voice_id,
+                "display_name": display_name,
+                "ref_text": ref_text.strip(),
+                "wav_path": str(wav_path),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return {
+        "id": voice_id,
+        "display_name": display_name,
+        "provider": "local",
+    }
+
+
+def local_list_voices() -> List[Dict[str, Any]]:
+    """List saved local zero-shot voice profiles."""
+    if not LOCAL_VOICES_DIR.is_dir():
+        return []
+    items: List[Dict[str, Any]] = []
+    for meta_file in sorted(LOCAL_VOICES_DIR.glob("*.json")):
+        try:
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            items.append(
+                {
+                    "id": meta.get("id", meta_file.stem),
+                    "display_name": meta.get("display_name", meta_file.stem),
+                    "type": "local_f5_tts_mlx",
+                }
+            )
+        except Exception:
+            continue
+    return items
+
+
+def local_synthesize_speech(
+    text: str,
+    voice_id: str,
+    output_path: Path,
+) -> Dict[str, Any]:
+    """Synthesize cloned speech locally on Apple Silicon using f5-tts-mlx (no API key)."""
+    if not local_engine_available():
+        raise RuntimeError(
+            "f5-tts-mlx is not installed. Run: pip install f5-tts-mlx"
+        )
+    meta_path = LOCAL_VOICES_DIR / f"{Path(voice_id).name}.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"Local voice not found: {voice_id}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    ref_audio = meta["wav_path"]
+    ref_text = meta.get("ref_text", "")
+
+    clean_text = sanitize_tts_text(text)
+    if not clean_text:
+        raise ValueError("Input text is empty after sanitization.")
+
+    from f5_tts_mlx.generate import generate
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    kwargs: Dict[str, Any] = {
+        "generation_text": clean_text,
+        "ref_audio_path": ref_audio,
+        "output_path": str(output_path),
+    }
+    if ref_text:
+        kwargs["ref_audio_text"] = ref_text
+
+    try:
+        generate(**kwargs)
+    except TypeError:
+        # Fallback for older/newer f5-tts-mlx parameter names
+        fallback_kwargs: Dict[str, Any] = {
+            "text": clean_text,
+            "ref_audio": ref_audio,
+            "output_path": str(output_path),
+        }
+        if ref_text:
+            fallback_kwargs["ref_text"] = ref_text
+        generate(**fallback_kwargs)
+
+    size_bytes = output_path.stat().st_size if output_path.is_file() else 0
+    return {
+        "output_path": str(output_path),
+        "bytes": size_bytes,
+        "mime_type": "audio/wav",
+        "provider": "local",
+        "model": "f5-tts-mlx",
+        "voice": voice_id,
+    }
+
+
 def generate_music(
     prompt: str,
     output_path: Path,
@@ -508,6 +678,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("heygen-list", help="List private/cloned HeyGen voices")
 
+    p_loc_clone = sub.add_parser("local-clone", help="Save a local zero-shot voice profile (no API key)")
+    p_loc_clone.add_argument("--source", required=True, type=Path, help="Reference speech 16-bit WAV")
+    p_loc_clone.add_argument("--name", required=True, help="Display name for the cloned voice")
+    p_loc_clone.add_argument("--ref-text", default="", help="Optional exact transcript of reference audio")
+
+    p_loc_speak = sub.add_parser("local-speak", help="Synthesize speech locally using f5-tts-mlx (no API key)")
+    p_loc_speak.add_argument("--voice", required=True, help="Local voice_<id>")
+    p_loc_speak.add_argument("--text", required=True, help="Text to speak")
+    p_loc_speak.add_argument("--out", type=Path, default=Path("local_output.wav"), help="Output WAV path")
+
+    sub.add_parser("local-list", help="List saved local voice profiles")
+
     return parser
 
 
@@ -551,6 +733,20 @@ def main() -> int:
             )
         elif args.command == "heygen-list":
             res = heygen_list_voices()
+        elif args.command == "local-clone":
+            res = local_save_voice_bytes(
+                audio_bytes=args.source.read_bytes(),
+                display_name=args.name,
+                ref_text=args.ref_text,
+            )
+        elif args.command == "local-speak":
+            res = local_synthesize_speech(
+                text=args.text,
+                voice_id=args.voice,
+                output_path=args.out,
+            )
+        elif args.command == "local-list":
+            res = local_list_voices()
         else:
             parser.print_help()
             return 2

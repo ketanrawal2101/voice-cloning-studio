@@ -2,5 +2,6 @@
 __pycache__/
 *.pyc
 outputs/
+local_voices/
 .env
 .DS_Store
