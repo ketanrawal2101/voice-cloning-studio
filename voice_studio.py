@@ -170,6 +170,31 @@ def clone_voice(
     )
 
 
+def design_voice(
+    description: str,
+    display_name: str,
+    language_code: str = "en-US",
+    store: bool = True,
+) -> Dict[str, Any]:
+    """Design a custom Gemini voice from a text description (no audio/consent clip needed)."""
+    client = get_client()
+    created = client.voices.create(
+        store=store,
+        voice={
+            "type": "prompted",
+            "display_name": display_name,
+            "language_code": language_code,
+            "prompted": {"input": description},
+        },
+    )
+    return {
+        "id": getattr(created, "id", None),
+        "display_name": getattr(created, "display_name", display_name),
+        "type": "prompted",
+        "stored": store,
+    }
+
+
 def synthesize_speech(
     text: str,
     voice: str,
@@ -678,6 +703,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("local-list", help="List saved local voice profiles")
 
+    p_design = sub.add_parser("design", help="Design a custom Gemini voice from a text description")
+    p_design.add_argument("--name", required=True, help="Display name for the voice")
+    p_design.add_argument("--desc", required=True, help="Voice persona description (age, tone, accent)")
+    p_design.add_argument("--lang", default="en-US", help="BCP-47 language code (default en-US)")
+
     return parser
 
 
@@ -735,6 +765,12 @@ def main() -> int:
             )
         elif args.command == "local-list":
             res = local_list_voices()
+        elif args.command == "design":
+            res = design_voice(
+                description=args.desc,
+                display_name=args.name,
+                language_code=args.lang,
+            )
         else:
             parser.print_help()
             return 2
