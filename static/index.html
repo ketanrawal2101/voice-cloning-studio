@@ -468,15 +468,20 @@
       const provider = getProvider() === "local_hindi" ? "local" : getProvider();
       try {
         const res = await fetch(`/api/voices?provider=${provider}`).then(r => r.json());
+        // Remove previous cloned options so switching engines or refreshing never duplicates
+        [...sel.querySelectorAll('option[data-cloned="1"]')].forEach(o => o.remove());
         if (res.voices && res.voices.length) {
+          const seen = new Set();
           res.voices.forEach(v => {
-            if (![...sel.options].some(o => o.value === v.id)) {
-              const opt = document.createElement("option");
-              opt.value = v.id;
-              opt.textContent = `${provider.toUpperCase()} Cloned: ${v.display_name || v.id}`;
-              sel.prepend(opt);
-            }
+            if (!v.id || seen.has(v.id)) return;
+            seen.add(v.id);
+            const opt = document.createElement("option");
+            opt.value = v.id;
+            opt.dataset.cloned = "1";
+            opt.textContent = `${provider.toUpperCase()} Cloned: ${v.display_name || v.id}`;
+            sel.prepend(opt);
           });
+          sel.value = res.voices[0].id;
         }
       } catch {}
     }
@@ -568,6 +573,7 @@
 
     syncProviderUI();
     checkHealth();
+    refreshVoices();
   </script>
 </body>
 </html>

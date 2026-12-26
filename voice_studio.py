@@ -606,7 +606,7 @@ def local_save_voice_bytes(
 
     LOCAL_VOICES_DIR.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", display_name.strip()).strip("_").lower() or "voice"
-    voice_id = f"local_{slug}_{int(time.time())}"
+    voice_id = f"local_{slug}"
     wav_path = LOCAL_VOICES_DIR / f"{voice_id}.wav"
     meta_path = LOCAL_VOICES_DIR / f"{voice_id}.json"
 
@@ -633,23 +633,30 @@ def local_save_voice_bytes(
 
 
 def local_list_voices() -> List[Dict[str, Any]]:
-    """List saved local zero-shot voice profiles."""
+    """List saved local zero-shot voice profiles (deduplicated by display_name, newest first)."""
     if not LOCAL_VOICES_DIR.is_dir():
         return []
-    items: List[Dict[str, Any]] = []
-    for meta_file in sorted(LOCAL_VOICES_DIR.glob("*.json")):
+    seen_names: Dict[str, Dict[str, Any]] = {}
+    meta_files = sorted(
+        LOCAL_VOICES_DIR.glob("*.json"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for meta_file in meta_files:
         try:
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            items.append(
-                {
-                    "id": meta.get("id", meta_file.stem),
-                    "display_name": meta.get("display_name", meta_file.stem),
-                    "type": "local_f5_tts_mlx",
-                }
-            )
+            name = (meta.get("display_name") or meta_file.stem).strip()
+            key = name.lower()
+            if key in seen_names:
+                continue
+            seen_names[key] = {
+                "id": meta.get("id", meta_file.stem),
+                "display_name": name,
+                "type": "local_f5_tts_mlx",
+            }
         except Exception:
             continue
-    return items
+    return list(seen_names.values())
 
 
 def local_synthesize_speech(
@@ -743,13 +750,17 @@ def local_hindi_synthesize_speech(
     model = load_model("mlx-community/chatterbox-6bit")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     prefix = str(output_path.with_suffix(""))
-    generate_audio(
-        model=model,
-        text=clean_text,
-        ref_audio=ref_audio,
-        lang_code=lang_code,
-        file_prefix=prefix,
-    )
+    gen_kwargs: Dict[str, Any] = {
+        "model": model,
+        "text": clean_text,
+        "ref_audio": ref_audio,
+        "lang_code": lang_code,
+        "temperature": 0.65,
+        "file_prefix": prefix,
+    }
+    if meta.get("ref_text"):
+        gen_kwargs["ref_text"] = meta["ref_text"]
+    generate_audio(**gen_kwargs)
 
     # mlx_audio writes <prefix>_000.wav or <prefix>.wav
     candidate = output_path
