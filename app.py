@@ -166,7 +166,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "Both voice and text are required."})
                     return
 
-                if provider == "local":
+                if provider == "local" or voice.startswith("local_"):
                     out_name = f"local_{uuid.uuid4().hex[:10]}.wav"
                     out_path = OUTPUT_DIR / out_name
                     res = voice_studio.local_synthesize_speech(

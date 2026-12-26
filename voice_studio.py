@@ -437,14 +437,15 @@ def local_engine_available() -> bool:
     return importlib.util.find_spec("f5_tts_mlx") is not None
 
 
-def _resample_wav_24k_mono(wav_bytes: bytes) -> bytes:
-    """Convert an uncompressed 16-bit PCM WAV to 24 kHz mono WAV using pure Python stdlib."""
+def _resample_wav_24k_mono(wav_bytes: bytes, max_seconds: float = 12.0) -> bytes:
+    """Convert an uncompressed 16-bit PCM WAV to 24 kHz mono WAV (capped to max_seconds for fast cloning)."""
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         n_channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
         src_rate = wf.getframerate()
         n_frames = wf.getnframes()
-        raw = wf.readframes(n_frames)
+        max_src_frames = int(src_rate * max_seconds) if max_seconds > 0 else n_frames
+        raw = wf.readframes(min(n_frames, max_src_frames))
 
     if sampwidth != 2:
         raise ValueError("Please provide a 16-bit PCM WAV file (or record directly in the browser).")
@@ -565,26 +566,13 @@ def local_synthesize_speech(
     from f5_tts_mlx.generate import generate
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    kwargs: Dict[str, Any] = {
-        "generation_text": clean_text,
-        "ref_audio_path": ref_audio,
-        "output_path": str(output_path),
-    }
-    if ref_text:
-        kwargs["ref_audio_text"] = ref_text
-
-    try:
-        generate(**kwargs)
-    except TypeError:
-        # Fallback for older/newer f5-tts-mlx parameter names
-        fallback_kwargs: Dict[str, Any] = {
-            "text": clean_text,
-            "ref_audio": ref_audio,
-            "output_path": str(output_path),
-        }
-        if ref_text:
-            fallback_kwargs["ref_text"] = ref_text
-        generate(**fallback_kwargs)
+    generate(
+        generation_text=clean_text,
+        ref_audio_path=ref_audio,
+        ref_audio_text=ref_text or "",
+        quantization_bits=8,
+        output_path=str(output_path),
+    )
 
     size_bytes = output_path.stat().st_size if output_path.is_file() else 0
     return {
