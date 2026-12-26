@@ -588,7 +588,20 @@ def local_synthesize_speech(
     if not clean_text:
         raise ValueError("Input text is empty after sanitization.")
 
+    import mlx.core as mx
     from f5_tts_mlx.generate import generate
+
+    # Newer mlx requires Python ints in shape; f5_tts_mlx passes 0-D mx.array durations.
+    if not getattr(mx.random.normal, "_safe_patched", False):
+        _orig_normal = mx.random.normal
+
+        def _safe_normal(shape=(), *args, **kwargs):
+            if isinstance(shape, (tuple, list)):
+                shape = tuple(int(s) for s in shape)
+            return _orig_normal(shape, *args, **kwargs)
+
+        _safe_normal._safe_patched = True  # type: ignore[attr-defined]
+        mx.random.normal = _safe_normal
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     generate(
