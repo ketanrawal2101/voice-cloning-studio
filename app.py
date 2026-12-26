@@ -60,6 +60,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "local_configured": voice_studio.local_engine_available(),
+                    "local_hindi_configured": voice_studio.local_hindi_engine_available(),
                     "api_key_configured": gemini_ok,
                     "heygen_configured": heygen_ok,
                     "presets": voice_studio.NATURAL_STYLE_PRESETS,
@@ -131,7 +132,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "source_audio_b64 is required."})
                     return
 
-                if provider == "local":
+                if provider in ("local", "local_hindi"):
                     res = voice_studio.local_save_voice_bytes(
                         audio_bytes=base64.b64decode(source_b64),
                         display_name=display_name,
@@ -180,7 +181,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": "Both voice and text are required."})
                     return
 
-                if provider == "local" or voice.startswith("local_"):
+                if provider == "local_hindi":
+                    out_name = f"hindi_{uuid.uuid4().hex[:10]}.wav"
+                    out_path = OUTPUT_DIR / out_name
+                    res = voice_studio.local_hindi_synthesize_speech(
+                        text=text,
+                        voice_id=voice,
+                        output_path=out_path,
+                        lang_code=(body.get("language") or "hi").strip(),
+                    )
+                elif provider == "local" or voice.startswith("local_"):
                     out_name = f"local_{uuid.uuid4().hex[:10]}.wav"
                     out_path = OUTPUT_DIR / out_name
                     res = voice_studio.local_synthesize_speech(

@@ -123,6 +123,7 @@
         <div class="hint" style="margin:0;">HeyGen Voice Cloning + Gemini 3.8 Flash TTS + Lyria 4 Music</div>
       </div>
       <div class="badges">
+        <span id="localHindiStatus" class="badge">Checking Local Hindi...</span>
         <span id="localStatus" class="badge">Checking Local MLX...</span>
         <span id="heygenStatus" class="badge">Checking HeyGen...</span>
         <span id="apiStatus" class="badge">Checking Gemini...</span>
@@ -137,7 +138,8 @@
 
         <label for="providerSelect">Voice Cloning Engine</label>
         <select id="providerSelect">
-          <option value="local">Local Open-Source (f5-tts-mlx — Free, No API Key)</option>
+          <option value="local_hindi">Local Hindi / Multilingual (mlx-audio Chatterbox — Free, No API Key)</option>
+          <option value="local">Local English/Chinese (f5-tts-mlx — Free, No API Key)</option>
           <option value="gemini_design">Gemini Voice Design (Text Prompt — Works with GEMINI_API_KEY)</option>
           <option value="heygen">HeyGen (Single Audio — Requires HEYGEN_API_KEY)</option>
           <option value="gemini">Gemini 3.8 Flash TTS Replication (Consent Clip — Requires Paid Tier 1)</option>
@@ -268,6 +270,7 @@
       const isGemini = provider === "gemini";
       const isDesign = provider === "gemini_design";
       const isLocal = provider === "local";
+      const isLocalHindi = provider === "local_hindi";
       const isGeminiTTS = isGemini || isDesign;
       document.getElementById("designBlock").style.display = isDesign ? "block" : "none";
       document.getElementById("audioInputsBlock").style.display = isDesign ? "none" : "block";
@@ -276,7 +279,10 @@
       document.getElementById("geminiControls").style.display = isGeminiTTS ? "block" : "none";
       document.getElementById("cueChips").style.display = isGeminiTTS ? "flex" : "none";
       document.getElementById("verifyRow").style.display = isGeminiTTS ? "flex" : "none";
-      if (isLocal) {
+      if (isLocalHindi) {
+        document.getElementById("tipBox").innerHTML =
+          '<strong>Local Hindi tips (No API Key):</strong> Upload or record 6–12s of clean speech. Write your script in Devanagari (e.g. <em>नमस्ते, आप कैसे हैं?</em>) for best Hindi pronunciation. Requires <code>pip install -U mlx-audio</code>.';
+      } else if (isLocal) {
         document.getElementById("tipBox").innerHTML =
           '<strong>Local Open-Source tips (No API Key):</strong> Record 6–15s of clean speech in a quiet room. Add the exact spoken words below for best accuracy. Requires <code>pip install f5-tts-mlx</code>.';
       } else if (isDesign) {
@@ -297,11 +303,19 @@
     });
 
     async function checkHealth() {
+      const locHiEl = document.getElementById("localHindiStatus");
       const locEl = document.getElementById("localStatus");
       const gemEl = document.getElementById("apiStatus");
       const hgEl = document.getElementById("heygenStatus");
       try {
         const res = await fetch("/api/health").then(r => r.json());
+        if (res.local_hindi_configured) {
+          locHiEl.textContent = "Local Hindi Ready (No Key)";
+          locHiEl.className = "badge ok";
+        } else {
+          locHiEl.textContent = "Hindi: pip install mlx-audio";
+          locHiEl.className = "badge warn";
+        }
         if (res.local_configured) {
           locEl.textContent = "Local MLX Ready (No Key)";
           locEl.className = "badge ok";
@@ -451,7 +465,7 @@
 
     async function refreshVoices() {
       const sel = document.getElementById("voiceSelect");
-      const provider = getProvider();
+      const provider = getProvider() === "local_hindi" ? "local" : getProvider();
       try {
         const res = await fetch(`/api/voices?provider=${provider}`).then(r => r.json());
         if (res.voices && res.voices.length) {

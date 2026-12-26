@@ -462,6 +462,11 @@ def local_engine_available() -> bool:
     return importlib.util.find_spec("f5_tts_mlx") is not None
 
 
+def local_hindi_engine_available() -> bool:
+    """Return True if mlx_audio (Chatterbox Multilingual Hindi) is installed."""
+    return importlib.util.find_spec("mlx_audio") is not None
+
+
 def _resample_wav_24k_mono(wav_bytes: bytes, max_seconds: float = 12.0) -> bytes:
     """Convert an uncompressed 16-bit PCM WAV to 24 kHz mono WAV (capped to max_seconds for fast cloning)."""
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
@@ -631,6 +636,60 @@ def local_synthesize_speech(
     }
 
 
+def local_hindi_synthesize_speech(
+    text: str,
+    voice_id: str,
+    output_path: Path,
+    lang_code: str = "hi",
+) -> Dict[str, Any]:
+    """Synthesize Hindi/multilingual cloned speech locally via mlx-audio Chatterbox (no API key)."""
+    if not local_hindi_engine_available():
+        raise RuntimeError(
+            "mlx-audio is not installed. Run: pip install -U mlx-audio"
+        )
+    meta_path = LOCAL_VOICES_DIR / f"{Path(voice_id).name}.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"Local voice not found: {voice_id}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    ref_audio = meta["wav_path"]
+
+    clean_text = sanitize_tts_text(text)
+    if not clean_text:
+        raise ValueError("Input text is empty after sanitization.")
+
+    from mlx_audio.tts.generate import generate_audio
+    from mlx_audio.tts.utils import load_model
+
+    model = load_model("mlx-community/chatterbox-6bit")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    prefix = str(output_path.with_suffix(""))
+    generate_audio(
+        model=model,
+        text=clean_text,
+        ref_audio=ref_audio,
+        lang_code=lang_code,
+        file_prefix=prefix,
+    )
+
+    # mlx_audio writes <prefix>_000.wav or <prefix>.wav
+    candidate = output_path
+    if not candidate.is_file():
+        matches = sorted(output_path.parent.glob(f"{output_path.stem}*.wav"))
+        if matches:
+            matches[0].replace(output_path)
+
+    size_bytes = output_path.stat().st_size if output_path.is_file() else 0
+    return {
+        "output_path": str(output_path),
+        "bytes": size_bytes,
+        "mime_type": "audio/wav",
+        "provider": "local_hindi",
+        "model": "mlx-community/chatterbox-6bit",
+        "lang_code": lang_code,
+        "voice": voice_id,
+    }
+
+
 def generate_music(
     prompt: str,
     output_path: Path,
@@ -722,6 +781,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_loc_speak.add_argument("--text", required=True, help="Text to speak")
     p_loc_speak.add_argument("--out", type=Path, default=Path("local_output.wav"), help="Output WAV path")
 
+    p_hi_speak = sub.add_parser("local-hindi-speak", help="Synthesize Hindi speech locally via mlx-audio Chatterbox")
+    p_hi_speak.add_argument("--voice", required=True, help="Local voice_<id>")
+    p_hi_speak.add_argument("--text", required=True, help="Hindi (Devanagari) or Hinglish text")
+    p_hi_speak.add_argument("--lang", default="hi", help="Language code (default hi)")
+    p_hi_speak.add_argument("--out", type=Path, default=Path("hindi_output.wav"), help="Output WAV path")
+
     sub.add_parser("local-list", help="List saved local voice profiles")
 
     p_design = sub.add_parser("design", help="Design a custom Gemini voice from a text description")
@@ -783,6 +848,13 @@ def main() -> int:
                 text=args.text,
                 voice_id=args.voice,
                 output_path=args.out,
+            )
+        elif args.command == "local-hindi-speak":
+            res = local_hindi_synthesize_speech(
+                text=args.text,
+                voice_id=args.voice,
+                output_path=args.out,
+                lang_code=args.lang,
             )
         elif args.command == "local-list":
             res = local_list_voices()
