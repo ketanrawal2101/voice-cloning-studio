@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Cloning &amp; Lyria 4 Studio</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #131a26;
+      --border: #253047;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --accent: #6aa6ff;
+      --accent-2: #5eead4;
+      --danger: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 18px 64px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .badge {
+      font-size: 0.8rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { border-color: #14532d; color: #86efac; background: #052e16; }
+    .badge.warn { border-color: #7f1d1d; color: #fca5a5; background: #450a0a; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .card h2 { margin: 0 0 6px; font-size: 1.15rem; }
+    .hint { color: var(--muted); font-size: 0.88rem; margin: 0 0 14px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin: 12px 0 6px; }
+    input[type="text"], select, textarea {
+      width: 100%;
+      background: #0d131f;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+      font-family: inherit;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    button {
+      background: var(--accent);
+      color: #07101f;
+      border: none;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button.secondary {
+      background: #1d273b;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.rec { background: #ef4444; color: #fff; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .chip {
+      font-size: 0.78rem;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: #1a2335;
+      border: 1px solid var(--border);
+      color: var(--accent-2);
+      cursor: pointer;
+    }
+    .status { margin-top: 12px; font-size: 0.88rem; color: var(--muted); white-space: pre-wrap; }
+    .status.err { color: var(--danger); }
+    audio { width: 100%; margin-top: 12px; }
+    .tip-box {
+      background: #0e1624;
+      border-left: 3px solid var(--accent-2);
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Voice Cloning &amp; Lyria 4 Studio</h1>
+        <div class="hint" style="margin:0;">Gemini 3.8 Flash TTS Voice Replication + Lyria 4 Music</div>
+      </div>
+      <span id="apiStatus" class="badge">Checking API key...</span>
+    </header>
+
+    <div class="grid">
+      <!-- 1. Clone Voice -->
+      <section class="card">
+        <h2>1. Clone a Voice</h2>
+        <p class="hint">Record or upload clean, dry speech (15–30s) plus a separate consent clip.</p>
+        <div class="tip-box">
+          <strong>Accuracy tips:</strong> Use a quiet room, close mic, steady natural tone, and no background music.
+          In the consent clip, have the speaker say: <em>"I consent to my voice being replicated for audio generation."</em>
+        </div>
+
+        <label for="voiceName">Voice Name</label>
+        <input id="voiceName" type="text" placeholder="e.g. Ketan Natural" />
+
+        <label>Reference Speech (Source Audio)</label>
+        <div class="row">
+          <input id="sourceFile" type="file" accept="audio/*" />
+          <button id="recSourceBtn" class="secondary" type="button">Record Source</button>
+        </div>
+        <div id="sourceInfo" class="status"></div>
+
+        <label>Speaker Consent Audio</label>
+        <div class="row">
+          <input id="consentFile" type="file" accept="audio/*" />
+          <button id="recConsentBtn" class="secondary" type="button">Record Consent</button>
+        </div>
+        <div id="consentInfo" class="status"></div>
+
+        <div class="row" style="margin-top:16px;">
+          <button id="cloneBtn" type="button">Clone Voice</button>
+        </div>
+        <div id="cloneStatus" class="status"></div>
+      </section>
+
+      <!-- 2. Speak Naturally -->
+      <section class="card">
+        <h2>2. Natural Human Speech</h2>
+        <p class="hint">Use your cloned <code>voice_...</code> ID or a prebuilt studio voice.</p>
+
+        <div class="row" style="justify-content:space-between;">
+          <label for="voiceSelect" style="margin:0;">Voice</label>
+          <button id="refreshVoicesBtn" class="secondary" type="button" style="padding:4px 10px;font-size:0.8rem;">Refresh Cloned Voices</button>
+        </div>
+        <select id="voiceSelect" style="margin-top:6px;">
+          <option value="Kore">Prebuilt: Kore (Firm, natural)</option>
+          <option value="Sulafat">Prebuilt: Sulafat (Warm)</option>
+          <option value="Algenib">Prebuilt: Algenib (Gravelly)</option>
+          <option value="Puck">Prebuilt: Puck (Upbeat)</option>
+          <option value="Gacrux">Prebuilt: Gacrux (Mature)</option>
+        </select>
+
+        <label for="customVoiceId">Or paste custom Voice ID (<code>voice_...</code>)</label>
+        <input id="customVoiceId" type="text" placeholder="voice_..." />
+
+        <label for="styleSelect">Delivery Style (Natural Emotion &amp; Pacing)</label>
+        <select id="styleSelect">
+          <option value="conversational">Conversational (Warm, relaxed, friendly)</option>
+          <option value="storyteller">Storyteller (Expressive, engaging cadence)</option>
+          <option value="calm">Calm (Measured, soothing, steady)</option>
+          <option value="excited">Excited (Upbeat, enthusiastic, smiling)</option>
+          <option value="serious">Serious (Grounded, sincere, deliberate)</option>
+          <option value="whisper">Whisper (Soft, intimate, close-mic)</option>
+        </select>
+
+        <label for="speakText">Script (Verbatim — click chips to insert natural human cues)</label>
+        <textarea id="speakText" placeholder="Hey there, <short pause> I just wanted to check in and see how your day is going. <chuckle> Honestly, it's been a pretty wild week."></textarea>
+        <div class="chips">
+          <span class="chip" data-tag="<short pause>">+ short pause</span>
+          <span class="chip" data-tag="<long pause>">+ long pause</span>
+          <span class="chip" data-tag="<breath>">+ breath</span>
+          <span class="chip" data-tag="<chuckle>">+ chuckle</span>
+          <span class="chip" data-tag="<laugh>">+ laugh</span>
+          <span class="chip" data-tag="<sigh>">+ sigh</span>
+        </div>
+
+        <div class="row" style="margin-top:12px;">
+          <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+            <input id="verifyCheck" type="checkbox" checked />
+            Verify transcript accuracy (<code>gemini-transcribe-1</code>)
+          </label>
+        </div>
+
+        <div class="row" style="margin-top:14px;">
+          <button id="speakBtn" type="button">Generate Natural Speech</button>
+        </div>
+        <div id="speakStatus" class="status"></div>
+        <audio id="speakAudio" controls style="display:none;"></audio>
+      </section>
+    </div>
+
+    <!-- 3. Lyria 4 Music -->
+    <section class="card">
+      <h2>3. Lyria 4 Music Generation</h2>
+      <p class="hint">Generate 48 kHz stereo music tracks to pair with your voiceovers or stand alone.</p>
+      <label for="musicPrompt">Music Prompt</label>
+      <input id="musicPrompt" type="text" placeholder="Warm lo-fi acoustic guitar and soft Rhodes piano, 88 BPM, intimate late-night podcast bed, instrumental only" />
+      <div class="row" style="margin-top:12px;">
+        <button id="musicBtn" type="button">Generate Music (Lyria 4)</button>
+      </div>
+      <div id="musicStatus" class="status"></div>
+      <audio id="musicAudio" controls style="display:none;"></audio>
+    </section>
+  </div>
+
+  <script>
+    const state = { sourceB64: "", sourceMime: "", consentB64: "", consentMime: "" };
+
+    async function checkHealth() {
+      const el = document.getElementById("apiStatus");
+      try {
+        const res = await fetch("/api/health").then(r => r.json());
+        if (res.api_key_configured) {
+          el.textContent = "GEMINI_API_KEY Ready";
+          el.className = "badge ok";
+        } else {
+          el.textContent = "GEMINI_API_KEY Missing";
+          el.className = "badge warn";
+        }
+      } catch {
+        el.textContent = "Server Offline";
+        el.className = "badge warn";
+      }
+    }
+
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById("sourceFile").addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      state.sourceB64 = await fileToBase64(f);
+      state.sourceMime = f.type || "";
+      document.getElementById("sourceInfo").textContent = `Loaded: ${f.name} (${Math.round(f.size / 1024)} KB)`;
+    });
+
+    document.getElementById("consentFile").addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      state.consentB64 = await fileToBase64(f);
+      state.consentMime = f.type || "";
+      document.getElementById("consentInfo").textContent = `Loaded: ${f.name} (${Math.round(f.size / 1024)} KB)`;
+    });
+
+    function setupRecorder(btnId, infoId, targetKey, mimeKey, idleLabel) {
+      let recorder = null;
+      let chunks = [];
+      const btn = document.getElementById(btnId);
+      const info = document.getElementById(infoId);
+
+      btn.addEventListener("click", async () => {
+        if (recorder && recorder.state === "recording") {
+          recorder.stop();
+          btn.textContent = idleLabel;
+          btn.className = "secondary";
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          chunks = [];
+          recorder = new MediaRecorder(stream);
+          recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+          recorder.onstop = async () => {
+            stream.getTracks().forEach(t => t.stop());
+            const mime = (recorder.mimeType || "audio/webm").split(";")[0];
+            const blob = new Blob(chunks, { type: mime });
+            state[targetKey] = await fileToBase64(blob);
+            state[mimeKey] = mime;
+            info.textContent = `Recorded ${Math.round(blob.size / 1024)} KB (${mime})`;
+          };
+          recorder.start();
+          btn.textContent = "Stop Recording";
+          btn.className = "rec";
+          info.textContent = "Recording...";
+        } catch (err) {
+          info.textContent = "Mic error: " + err.message;
+        }
+      });
+    }
+
+    setupRecorder("recSourceBtn", "sourceInfo", "sourceB64", "sourceMime", "Record Source");
+    setupRecorder("recConsentBtn", "consentInfo", "consentB64", "consentMime", "Record Consent");
+
+    document.querySelectorAll(".chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        const ta = document.getElementById("speakText");
+        const tag = chip.dataset.tag;
+        const start = ta.selectionStart || ta.value.length;
+        ta.value = ta.value.slice(0, start) + " " + tag + " " + ta.value.slice(start);
+        ta.focus();
+      });
+    });
+
+    async function refreshVoices() {
+      const sel = document.getElementById("voiceSelect");
+      try {
+        const res = await fetch("/api/voices").then(r => r.json());
+        if (res.voices && res.voices.length) {
+          res.voices.forEach(v => {
+            if (![...sel.options].some(o => o.value === v.id)) {
+              const opt = document.createElement("option");
+              opt.value = v.id;
+              opt.textContent = `Cloned: ${v.display_name || v.id}`;
+              sel.prepend(opt);
+            }
+          });
+        }
+      } catch {}
+    }
+    document.getElementById("refreshVoicesBtn").addEventListener("click", refreshVoices);
+
+    document.getElementById("cloneBtn").addEventListener("click", async () => {
+      const status = document.getElementById("cloneStatus");
+      status.className = "status";
+      status.textContent = "Cloning voice...";
+      try {
+        const res = await fetch("/api/clone", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            display_name: document.getElementById("voiceName").value,
+            source_audio_b64: state.sourceB64,
+            source_mime_type: state.sourceMime,
+            consent_audio_b64: state.consentB64,
+            consent_mime_type: state.consentMime,
+          }),
+        }).then(r => r.json());
+        if (res.error) throw new Error(res.error);
+        status.textContent = `Cloned! Voice ID: ${res.id}`;
+        if (res.id) {
+          document.getElementById("customVoiceId").value = res.id;
+          refreshVoices();
+        }
+      } catch (err) {
+        status.className = "status err";
+        status.textContent = "Error: " + err.message;
+      }
+    });
+
+    document.getElementById("speakBtn").addEventListener("click", async () => {
+      const status = document.getElementById("speakStatus");
+      const audio = document.getElementById("speakAudio");
+      status.className = "status";
+      status.textContent = "Generating speech...";
+      audio.style.display = "none";
+      const voice = document.getElementById("customVoiceId").value.trim() || document.getElementById("voiceSelect").value;
+      try {
+        const res = await fetch("/api/speak", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            voice,
+            text: document.getElementById("speakText").value,
+            style: document.getElementById("styleSelect").value,
+            verify: document.getElementById("verifyCheck").checked,
+          }),
+        }).then(r => r.json());
+        if (res.error) throw new Error(res.error);
+        audio.src = res.audio_url;
+        audio.style.display = "block";
+        status.textContent = res.verified_transcript
+          ? `Done! Verified transcript:\n"${res.verified_transcript}"`
+          : `Done! Saved (${res.bytes} bytes)`;
+      } catch (err) {
+        status.className = "status err";
+        status.textContent = "Error: " + err.message;
+      }
+    });
+
+    document.getElementById("musicBtn").addEventListener("click", async () => {
+      const status = document.getElementById("musicStatus");
+      const audio = document.getElementById("musicAudio");
+      status.className = "status";
+      status.textContent = "Generating music with Lyria 4 (this can take ~30-60s)...";
+      audio.style.display = "none";
+      try {
+        const res = await fetch("/api/music", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: document.getElementById("musicPrompt").value }),
+        }).then(r => r.json());
+        if (res.error) throw new Error(res.error);
+        audio.src = res.audio_url;
+        audio.style.display = "block";
+        status.textContent = `Done! (${res.bytes} bytes)`;
+      } catch (err) {
+        status.className = "status err";
+        status.textContent = "Error: " + err.message;
+      }
+    });
+
+    checkHealth();
+  </script>
+</body>
+</html>
