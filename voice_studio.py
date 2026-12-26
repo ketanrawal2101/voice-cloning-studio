@@ -6,6 +6,7 @@ import base64
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import struct
@@ -467,15 +468,16 @@ def local_hindi_engine_available() -> bool:
     return importlib.util.find_spec("mlx_audio") is not None
 
 
-def _resample_wav_24k_mono(wav_bytes: bytes, max_seconds: float = 12.0) -> bytes:
-    """Convert an uncompressed 16-bit PCM WAV to 24 kHz mono WAV (capped to max_seconds for fast cloning)."""
+def _resample_wav_24k_mono(wav_bytes: bytes, max_seconds: float = 10.0) -> bytes:
+    """Preprocess reference speech like HeyGen: 24 kHz mono, 80 Hz HPF, best-speech window selection, silence trim, and peak normalization."""
     with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
         n_channels = wf.getnchannels()
         sampwidth = wf.getsampwidth()
         src_rate = wf.getframerate()
         n_frames = wf.getnframes()
-        max_src_frames = int(src_rate * max_seconds) if max_seconds > 0 else n_frames
-        raw = wf.readframes(min(n_frames, max_src_frames))
+        # Read up to 90s to find the cleanest, loudest 10s speech window
+        scan_frames = min(n_frames, int(src_rate * 90.0))
+        raw = wf.readframes(scan_frames)
 
     if sampwidth != 2:
         raise ValueError("Please provide a 16-bit PCM WAV file (or record directly in the browser).")
@@ -483,15 +485,16 @@ def _resample_wav_24k_mono(wav_bytes: bytes, max_seconds: float = 12.0) -> bytes
     total_samples = len(raw) // 2
     samples = struct.unpack(f"<{total_samples}h", raw)
 
-    # Downmix to mono if needed
+    # Downmix to mono
     if n_channels > 1:
         mono = [
-            sum(samples[i : i + n_channels]) // n_channels
+            sum(samples[i : i + n_channels]) / float(n_channels)
             for i in range(0, len(samples), n_channels)
         ]
     else:
-        mono = list(samples)
+        mono = [float(s) for s in samples]
 
+    # Resample to 24 kHz
     target_rate = 24000
     if src_rate != target_rate and len(mono) > 1:
         ratio = src_rate / target_rate
@@ -502,18 +505,91 @@ def _resample_wav_24k_mono(wav_bytes: bytes, max_seconds: float = 12.0) -> bytes
             i0 = int(pos)
             i1 = min(i0 + 1, len(mono) - 1)
             frac = pos - i0
-            val = int(mono[i0] * (1.0 - frac) + mono[i1] * frac)
-            resampled.append(max(-32768, min(32767, val)))
+            resampled.append(mono[i0] * (1.0 - frac) + mono[i1] * frac)
     else:
         resampled = mono
+
+    # 80 Hz 1st-order high-pass filter to remove DC offset & mic rumble
+    rc = 1.0 / (2.0 * math.pi * 80.0)
+    dt = 1.0 / target_rate
+    alpha = rc / (rc + dt)
+    filtered = [0.0] * len(resampled)
+    prev_x = 0.0
+    prev_y = 0.0
+    for i, x in enumerate(resampled):
+        y = alpha * (prev_y + x - prev_x)
+        filtered[i] = y
+        prev_x = x
+        prev_y = y
+
+    # Select the highest-RMS speech window of max_seconds
+    win_len = int(target_rate * max_seconds) if max_seconds > 0 else len(filtered)
+    if len(filtered) > win_len > 0:
+        step = target_rate  # 1-second stride
+        best_start = 0
+        best_energy = -1.0
+        for start in range(0, len(filtered) - win_len + 1, step):
+            seg = filtered[start : start + win_len]
+            # Sample every 4th point for fast RMS scan
+            energy = sum(s * s for s in seg[::4])
+            if energy > best_energy:
+                best_energy = energy
+                best_start = start
+        filtered = filtered[best_start : best_start + win_len]
+
+    # Trim leading/trailing silence (< -38 dBFS)
+    peak = max((abs(s) for s in filtered), default=1.0) or 1.0
+    thresh = peak * 0.0125  # ~ -38 dB relative to peak
+    start_idx = 0
+    while start_idx < len(filtered) and abs(filtered[start_idx]) < thresh:
+        start_idx += 1
+    end_idx = len(filtered) - 1
+    while end_idx > start_idx and abs(filtered[end_idx]) < thresh:
+        end_idx -= 1
+    pad = int(target_rate * 0.08)
+    start_idx = max(0, start_idx - pad)
+    end_idx = min(len(filtered), end_idx + pad)
+    trimmed = filtered[start_idx:end_idx] or filtered
+
+    # Peak normalize to -1.5 dBFS (0.84 * 32767)
+    trim_peak = max((abs(s) for s in trimmed), default=1.0) or 1.0
+    gain = (32767.0 * 0.84) / trim_peak
+    pcm = [max(-32768, min(32767, int(s * gain))) for s in trimmed]
 
     buf = io.BytesIO()
     with wave.open(buf, "wb") as out_wf:
         out_wf.setnchannels(1)
         out_wf.setsampwidth(2)
         out_wf.setframerate(target_rate)
-        out_wf.writeframes(struct.pack(f"<{len(resampled)}h", *resampled))
+        out_wf.writeframes(struct.pack(f"<{len(pcm)}h", *pcm))
     return buf.getvalue()
+
+
+def _auto_transcribe_ref(wav_bytes: bytes) -> str:
+    """Best-effort reference transcript via Gemini Free Tier (gemini-helium) when ref_text is omitted."""
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key == "your-paid-tier-api-key":
+        return ""
+    try:
+        client = genai.Client(api_key=api_key)
+        b64 = base64.b64encode(wav_bytes).decode("ascii")
+        interaction = client.interactions.create(
+            model="gemini-helium",
+            input=[
+                {
+                    "type": "text",
+                    "text": "Transcribe only the exact spoken words in this audio clip verbatim in its original script (Devanagari for Hindi, Latin for English). Output only the transcript, nothing else.",
+                },
+                {
+                    "type": "audio",
+                    "data": b64,
+                    "mime_type": "audio/wav",
+                },
+            ],
+        )
+        return (getattr(interaction, "output_text", "") or "").strip()
+    except Exception:
+        return ""
 
 
 def local_save_voice_bytes(
@@ -521,11 +597,13 @@ def local_save_voice_bytes(
     display_name: str,
     ref_text: str = "",
 ) -> Dict[str, Any]:
-    """Save a local zero-shot voice profile (24 kHz mono WAV + optional transcript) with no API key."""
+    """Save a preprocessed local voice profile (24 kHz mono WAV + auto-transcribed ref_text)."""
     if audio_bytes[:4] != b"RIFF" or audio_bytes[8:12] != b"WAVE":
         raise ValueError("Local engine requires a 16-bit PCM WAV file (record in browser or upload .wav).")
 
     wav_24k = _resample_wav_24k_mono(audio_bytes)
+    resolved_ref_text = ref_text.strip() or _auto_transcribe_ref(wav_24k)
+
     LOCAL_VOICES_DIR.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", display_name.strip()).strip("_").lower() or "voice"
     voice_id = f"local_{slug}_{int(time.time())}"
@@ -538,16 +616,18 @@ def local_save_voice_bytes(
             {
                 "id": voice_id,
                 "display_name": display_name,
-                "ref_text": ref_text.strip(),
+                "ref_text": resolved_ref_text,
                 "wav_path": str(wav_path),
             },
             indent=2,
+            ensure_ascii=False,
         ),
         encoding="utf-8",
     )
     return {
         "id": voice_id,
         "display_name": display_name,
+        "ref_text": resolved_ref_text,
         "provider": "local",
     }
 
