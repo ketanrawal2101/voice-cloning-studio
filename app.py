@@ -126,15 +126,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_json(200, res)
                     return
 
-                if provider == "local":
-                    out_name = f"local_{uuid.uuid4().hex[:10]}.wav"
-                    out_path = OUTPUT_DIR / out_name
-                    res = voice_studio.local_synthesize_speech(
-                        text=text,
-                        voice_id=voice,
-                        output_path=out_path,
-                    )
-                elif provider == "heygen":
+                if provider == "heygen":
                     res = voice_studio.heygen_clone_voice_bytes(
                         audio_bytes=base64.b64decode(source_b64),
                         display_name=display_name,
@@ -172,15 +164,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                 fast = bool(body.get("fast", False))
                 if not voice or not text:
                     self._send_json(400, {"error": "Both voice and text are required."})
-                    return
-
-                if provider == "local":
-                    res = voice_studio.local_save_voice_bytes(
-                        audio_bytes=base64.b64decode(source_b64),
-                        display_name=display_name,
-                        ref_text=(body.get("ref_text") or "").strip(),
-                    )
-                    self._send_json(200, res)
                     return
 
                 if provider == "local":
