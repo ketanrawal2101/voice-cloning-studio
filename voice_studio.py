@@ -765,8 +765,8 @@ def local_hindi_synthesize_speech(
     # Higher cfg_weight (0.7) + exaggeration (0.45) + lower temp (0.6) increases voice similarity
     exaggeration = 0.45
     conds = model.prepare_conditionals(
-        audio_mx,
-        audio_prompt_sr=sr,
+        ref_wav=audio_mx,
+        ref_sr=sr,
         exaggeration=exaggeration,
     )
 
