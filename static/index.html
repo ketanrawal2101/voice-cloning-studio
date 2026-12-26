@@ -138,8 +138,9 @@
         <label for="providerSelect">Voice Cloning Engine</label>
         <select id="providerSelect">
           <option value="local">Local Open-Source (f5-tts-mlx — Free, No API Key)</option>
+          <option value="gemini_design">Gemini Voice Design (Text Prompt — Works with GEMINI_API_KEY)</option>
           <option value="heygen">HeyGen (Single Audio — Requires HEYGEN_API_KEY)</option>
-          <option value="gemini">Gemini 3.8 Flash TTS (Consent Clip — Requires GEMINI_API_KEY)</option>
+          <option value="gemini">Gemini 3.8 Flash TTS Replication (Consent Clip — Requires Paid Tier 1)</option>
         </select>
 
         <div id="tipBox" class="tip-box" style="margin-top:12px;">
@@ -149,6 +150,12 @@
         <label for="voiceName">Voice Name</label>
         <input id="voiceName" type="text" placeholder="e.g. Devanshi Rawal" />
 
+        <div id="designBlock" style="display:none;">
+          <label for="voiceDesc">Voice Description (Age, Gender, Accent, Tone)</label>
+          <textarea id="voiceDesc" placeholder="Warm, expressive Indian female voice in her 20s, calm conversational tone"></textarea>
+        </div>
+
+        <div id="audioInputsBlock">
         <label>Reference Speech (Source Audio)</label>
         <div class="row">
           <input id="sourceFile" type="file" accept="audio/*" />
@@ -168,6 +175,7 @@
             <button id="recConsentBtn" class="secondary" type="button">Record Consent</button>
           </div>
           <div id="consentInfo" class="status"></div>
+        </div>
         </div>
 
         <div class="row" style="margin-top:16px;">
@@ -258,18 +266,25 @@
     function syncProviderUI() {
       const provider = getProvider();
       const isGemini = provider === "gemini";
+      const isDesign = provider === "gemini_design";
       const isLocal = provider === "local";
+      const isGeminiTTS = isGemini || isDesign;
+      document.getElementById("designBlock").style.display = isDesign ? "block" : "none";
+      document.getElementById("audioInputsBlock").style.display = isDesign ? "none" : "block";
       document.getElementById("refTextBlock").style.display = isLocal ? "block" : "none";
       document.getElementById("consentBlock").style.display = isGemini ? "block" : "none";
-      document.getElementById("geminiControls").style.display = isGemini ? "block" : "none";
-      document.getElementById("cueChips").style.display = isGemini ? "flex" : "none";
-      document.getElementById("verifyRow").style.display = isGemini ? "flex" : "none";
+      document.getElementById("geminiControls").style.display = isGeminiTTS ? "block" : "none";
+      document.getElementById("cueChips").style.display = isGeminiTTS ? "flex" : "none";
+      document.getElementById("verifyRow").style.display = isGeminiTTS ? "flex" : "none";
       if (isLocal) {
         document.getElementById("tipBox").innerHTML =
           '<strong>Local Open-Source tips (No API Key):</strong> Record 6–15s of clean speech in a quiet room. Add the exact spoken words below for best accuracy. Requires <code>pip install f5-tts-mlx</code>.';
+      } else if (isDesign) {
+        document.getElementById("tipBox").innerHTML =
+          '<strong>Gemini Voice Design:</strong> Describe any voice persona in text — no audio upload or consent clip needed.';
       } else if (isGemini) {
         document.getElementById("tipBox").innerHTML =
-          '<strong>Gemini tips:</strong> Clean, dry speech (15–30s) + separate consent clip saying: <em>"I consent to my voice being replicated for audio generation."</em>';
+          '<strong>Gemini Replication (Paid Tier 1+):</strong> Clean, dry speech (15–30s) + separate consent clip saying: <em>"I consent to my voice being replicated for audio generation."</em>';
       } else {
         document.getElementById("tipBox").innerHTML =
           '<strong>HeyGen tips:</strong> Upload or record 15–30s of clean, dry speech in a quiet room (auto-encoded to WAV). No consent clip required.';
@@ -464,6 +479,7 @@
           body: JSON.stringify({
             provider: getProvider(),
             display_name: document.getElementById("voiceName").value,
+            voice_description: document.getElementById("voiceDesc").value,
             ref_text: document.getElementById("refText").value,
             source_audio_b64: state.sourceB64,
             source_mime_type: state.sourceMime,

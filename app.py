@@ -112,6 +112,20 @@ class StudioHandler(BaseHTTPRequestHandler):
             try:
                 provider = (body.get("provider") or "gemini").strip().lower()
                 display_name = (body.get("display_name") or "").strip() or "Cloned Voice"
+                if provider == "gemini_design":
+                    description = (body.get("voice_description") or "").strip()
+                    if not description:
+                        self._send_json(400, {"error": "voice_description is required for Gemini Voice Design."})
+                        return
+                    res = voice_studio.design_voice(
+                        description=description,
+                        display_name=display_name,
+                        language_code=(body.get("language_code") or "en-US").strip(),
+                        store=True,
+                    )
+                    self._send_json(200, res)
+                    return
+
                 source_b64 = body.get("source_audio_b64", "")
                 if not source_b64:
                     self._send_json(400, {"error": "source_audio_b64 is required."})
